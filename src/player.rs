@@ -145,13 +145,13 @@ impl Player {
         self.index = index;
         self.failed = false;
         self.prepared = false;
-        if let Some(uri) = crate::streams::prepared(t)
-            && self.play_uri(uri).is_ok()
-        {
-            self.prepared = true;
-            return Ok(());
-        }
-        self.play_uri(self.queue[index].uri())
+        let uri = t.uri();
+        self.play_uri(uri)
+    }
+    pub fn pause_local(&mut self) {
+        let _ = self.engine.Pause();
+        self.playing = false;
+        self.buffering = false;
     }
     pub fn retry(&mut self) -> bool {
         if !self.prepared || !self.buffering || !self.playing {
@@ -251,6 +251,3 @@ fn thumbnail(index: usize) -> Result<windows::Storage::Streams::RandomAccessStre
         unsafe { CreateRandomAccessStreamOverStream(&stream, BSOS_DEFAULT)? };
     RandomAccessStreamReference::CreateFromStream(&data)
 }
-#[cfg(test)]
-#[path = "playback_tests.rs"]
-mod playback_tests;

@@ -69,6 +69,7 @@ pub struct Resources {
     digits: RefCell<HashMap<i32, Option<crate::typeface::Numerals>>>,
     fonts: RefCell<HashMap<(i32, i32, bool), HFONT>>,
     photos: RefCell<HashMap<(usize, i32, i32, u8), Photo>>,
+    covers: RefCell<HashMap<(String, i32, i32), Photo>>,
 }
 
 pub unsafe fn surface(dc: HDC, w: i32, h: i32) -> HBITMAP {
@@ -83,7 +84,8 @@ pub unsafe fn surface(dc: HDC, w: i32, h: i32) -> HBITMAP {
 }
 impl Resources {
     pub fn discard_photos(&self) {
-        self.photos.borrow_mut().clear()
+        self.photos.borrow_mut().clear();
+        self.covers.borrow_mut().clear();
     }
     pub fn font(&self, height: i32, weight: i32, icon: bool) -> HFONT {
         *self
@@ -164,6 +166,75 @@ impl Canvas<'_> {
     // resolution buffers immediately, and blit only the visible part on scroll.
     pub fn photo(&self, b: Box2, radius: i32, i: usize) {
         self.image(b, radius, i, 0, 0.)
+    }
+    pub fn cover(&self, b: Box2, radius: i32, url: Option<&str>, fallback: usize, hwnd: usize) {
+        let Some(url) = url.filter(|u| !u.is_empty()) else {
+            self.photo(b, radius, fallback);
+            return;
+        };
+        let rect = self.rect(b);
+        let (x, y, w, h) = (rect.left, rect.top, px(b[2], self.dpi), px(b[3], self.dpi));
+        if w < 1 || h < 1 {
+            return;
+        }
+        unsafe {
+            if RectVisible(self.dc, &rect) == 0 {
+                return;
+            }
+            let key = (url.to_string(), w, h);
+            let mut cache = self.res.covers.borrow_mut();
+            if !cache.contains_key(&key) {
+                if let Some(bytes) = crate::artwork::get_or_fetch(url, hwnd) {
+                    let src = CreateCompatibleDC(self.dc);
+                    let bmp = surface(self.dc, w, h);
+                    let old = SelectObject(src, bmp);
+                    let mut ok = false;
+                    if let Some(stream) = SHCreateMemStream(Some(&bytes)) {
+                        let mut img = null_mut();
+                        if GdipLoadImageFromStream(stream.as_raw(), &mut img) == 0 {
+                            let mut g = null_mut();
+                            GdipCreateFromHDC(src, &mut g);
+                            GdipSetInterpolationMode(g, InterpolationModeHighQualityBilinear);
+                            GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+                            let side = w.max(h);
+                            GdipDrawImageRectI(g, img, (w - side) / 2, (h - side) / 2, side, side);
+                            GdipDeleteGraphics(g);
+                            GdipDisposeImage(img);
+                            ok = true;
+                        }
+                    }
+                    SelectObject(src, old);
+                    DeleteDC(src);
+                    if ok {
+                        cache.insert(key.clone(), Photo(bmp));
+                    } else {
+                        DeleteObject(bmp);
+                        drop(cache);
+                        self.photo(b, radius, fallback);
+                        return;
+                    }
+                } else {
+                    drop(cache);
+                    self.photo(b, radius, fallback);
+                    return;
+                }
+            }
+            let photo = &cache[&key];
+            let src = CreateCompatibleDC(self.dc);
+            let old = SelectObject(src, photo.0);
+            let d = px(radius * 2, self.dpi);
+            let clip = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, d, d);
+            let save = SaveDC(self.dc);
+            let mut origin = windows_sys::Win32::Foundation::POINT::default();
+            GetViewportOrgEx(self.dc, &mut origin);
+            OffsetRgn(clip, origin.x, origin.y);
+            ExtSelectClipRgn(self.dc, clip, RGN_AND);
+            BitBlt(self.dc, x, y, w, h, src, 0, 0, SRCCOPY);
+            RestoreDC(self.dc, save);
+            DeleteObject(clip);
+            SelectObject(src, old);
+            DeleteDC(src);
+        }
     }
     pub fn banner(&self, b: Box2) {
         self.image(b, 12, 0, 1, 0.)
