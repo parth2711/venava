@@ -16,13 +16,14 @@ pub const FOOT: i32 = 96;
 pub const HEAD: i32 = 78;
 pub const MIXES: [&str; 6] = ["Ambient", "Hip-hop", "Lo-fi", "Dance", "Jazz", "Indie"];
 pub const NAV: [&str; 6] = [
-    "Discover",
+    "Home",
     "Local music",
     "Liked songs",
     "Recent",
     "Play queue",
     "Search",
 ];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Action {
     #[default]
@@ -33,8 +34,10 @@ pub enum Action {
     Search,
     Clear,
     Folder,
-    Spotify,
-    Remote(crate::spotify::Command),
+    Playlist(usize),
+    PlaylistCard(usize),
+    ClientIdBox,
+    ConnectSpotify,
     Dock,
     Tray,
     Row(usize),
@@ -49,21 +52,13 @@ pub enum Action {
     Volume,
     Seek,
     Secret,
-    Artist(usize),
     Refresh,
     PlayAll,
 }
 use Action::*;
-pub const ARTISTS: [&str; 3] = ["Billie Holiday", "Louis Armstrong", "Duke Ellington"];
+
 pub fn art(t: &Track) -> usize {
     let s = format!("{} {} {}", t.artist, t.title, t.album).to_lowercase();
-    for (i, a) in ARTISTS.iter().enumerate() {
-        if s.contains(&a.to_lowercase()) {
-            return 16 + i;
-        }
-    }
-    // Pick consistently within a matching photographic theme. Named artists
-    // above take precedence over genre and title matches.
     let options: &[(&str, &[usize])] = &[
         ("star hunter|starlight|milky way", &[22]),
         ("neon|night drive|tokyo", &[23]),
@@ -106,15 +101,21 @@ pub fn art(t: &Track) -> usize {
         .fold(0usize, |h, v| h.wrapping_mul(31).wrapping_add(v as usize));
     pool[hash % pool.len()]
 }
+
 pub fn time(n: u64) -> String {
     format!("{}:{:02}", n / 60, n % 60)
 }
 pub fn rail(w: i32) -> i32 {
-    if w < 980 { 184 } else { 206 }
+    if w < 980 { 190 } else { 216 }
 }
 pub fn search_box(w: i32) -> Box2 {
     let x = rail(w) + 32;
     [x, 21, (w - x - 210).min(484), 36]
+}
+pub fn client_id_box(w: i32) -> Box2 {
+    let x = rail(w) + 60;
+    let max_w = (w - x - 230).clamp(240, 440);
+    [x, 244, max_w, 40]
 }
 pub fn seek_box(w: i32, h: i32, dock: bool) -> Box2 {
     if dock {
@@ -127,12 +128,14 @@ pub fn seek_box(w: i32, h: i32, dock: bool) -> Box2 {
 pub fn vol_box(w: i32, h: i32) -> Box2 {
     [w - 137, h - 62, 104, 28]
 }
+
 struct View<'a, 'b> {
     app: &'a App,
     c: &'a Canvas<'b>,
     hits: Vec<(Box2, Action)>,
     accent: u32,
 }
+
 pub fn draw(app: &App, c: &Canvas, bar_only: bool) -> Vec<(Box2, Action)> {
     let mut v = View {
         app,
@@ -146,6 +149,7 @@ pub fn draw(app: &App, c: &Canvas, bar_only: bool) -> Vec<(Box2, Action)> {
     v.footer();
     v.hits
 }
+
 impl View<'_, '_> {
     fn hit(&mut self, b: Box2, a: Action) -> bool {
         self.hits.push((b, a));
@@ -179,16 +183,22 @@ impl View<'_, '_> {
         self.c
             .label([left + 23, top, w - 30, 36], text, 14, 500, BG)
     }
+
     fn page(&mut self) {
         let (a, c) = (self.app, self.c);
         let (w, h) = (a.w, a.h);
         let side = rail(w);
+        let hwnd = a.hwnd as usize;
         c.fill([0, 0, w, h], BG);
         c.fill([0, 0, side, h], RAIL);
         c.fill([side - 1, 0, 1, h], BORDER);
+
+        // Brand
         self.hit([16, 12, side - 32, 48], Secret);
         c.icon([20, 15, 32, 44], 0xe8d6, 26, self.accent);
         c.label([58, 13, side - 65, 46], "venava", 29, 700, TEXT);
+
+        // Main navigation
         for (i, code) in [0xe80f, 0xe8b7, 0xeb51, 0xe823, 0xea37].iter().enumerate() {
             let y = if i == 0 { 79 } else { 111 + 44 * i as i32 };
             let selected = i == a.page;
@@ -216,10 +226,10 @@ impl View<'_, '_> {
                     n.to_string()
                 };
                 let bw = (c.measure(&label, 11, 500) + 11).max(20);
-                let x = side - bw - 19;
-                c.round([x, y + 10, bw, 19], 6, 0x262626);
+                let bx = side - bw - 19;
+                c.round([bx, y + 10, bw, 19], 6, 0x262626);
                 c.label(
-                    [x + (bw - c.measure(&label, 11, 500)) / 2, y + 9, bw, 20],
+                    [bx + (bw - c.measure(&label, 11, 500)) / 2, y + 9, bw, 20],
                     &label,
                     11,
                     500,
@@ -229,6 +239,8 @@ impl View<'_, '_> {
         }
         c.label([26, 124, side - 30, 24], "YOUR MUSIC", 11, 500, MUTED);
         c.fill([24, 345, side - 48, 1], BORDER);
+
+        // Add local folder
         let hot = self.hit([13, 352, side - 26, 40], Folder);
         c.icon(
             [21, 352, 32, 40],
@@ -247,85 +259,237 @@ impl View<'_, '_> {
             500,
             if hot { TEXT } else { DIM },
         );
-        use crate::spotify::Command;
-        let base = h - FOOT - 98;
-        c.fill([23, base, side - 46, 1], BORDER);
-        let hot = self.hit([15, base + 7, side - 30, 36], Spotify);
-        let has_query = !a.query.trim().is_empty();
-        c.label(
-            [26, base + 7, side - 60, 36],
-            if has_query {
-                "Search Spotify"
-            } else {
-                "Spotify Desktop"
-            },
-            13,
-            500,
-            if hot { self.accent } else { TEXT },
-        );
-        c.icon(
-            [side - 47, base + 7, 25, 36],
-            0xe8a7,
-            14,
-            if hot { self.accent } else { DIM },
-        );
-        for (n, (cmd, icon)) in [
-            (Command::Previous, 0xe892),
-            (Command::Toggle, 0xf5b0),
-            (Command::Next, 0xe893),
-        ]
-        .iter()
-        .enumerate()
-        {
-            self.button(
-                [side / 2 - 60 + 44 * n as i32, base + 44, 32, 32],
-                Remote(*cmd),
-                *icon,
-                16,
-                false,
-            );
+
+        // Sidebar Spotify playlists
+        let base = h - FOOT - 64;
+        if a.spotify.is_connected() && !a.playlists.is_empty() {
+            c.fill([24, 402, side - 48, 1], BORDER);
+            c.label([26, 412, side - 30, 20], "PLAYLISTS", 11, 500, MUTED);
+            let max_items = ((base - 442) / 32).max(0) as usize;
+            for (i, pl) in a.playlists.iter().take(max_items).enumerate() {
+                let py = 438 + 32 * i as i32;
+                let pb = [12, py, side - 24, 28];
+                let phot = self.hit(pb, Playlist(i));
+                if phot {
+                    c.round(pb, 6, ACTIVE);
+                }
+                c.label(
+                    [24, py, side - 42, 28],
+                    &pl.name,
+                    13,
+                    400,
+                    if phot { TEXT } else { DIM },
+                );
+            }
         }
+
+        // Bottom account status chip (no external handoff button!)
+        c.fill([23, base, side - 46, 1], BORDER);
+        let auth = a.spotify.auth();
+        let connected = auth.is_connected();
+        let btn_b = [12, base + 10, side - 24, 42];
+        let btn_hot = self.hit(btn_b, ConnectSpotify);
+        if btn_hot {
+            c.round(btn_b, 8, ACTIVE);
+        }
+        c.round(
+            [24, base + 27, 8, 8],
+            4,
+            if connected { 0x22c55e } else { MUTED },
+        );
+        let account_title = if connected {
+            if auth.user_name.is_empty() {
+                "Spotify connected"
+            } else {
+                &auth.user_name
+            }
+        } else if a.sp_connecting {
+            "Connecting…"
+        } else {
+            "Connect Spotify"
+        };
+        let account_sub = if connected {
+            a.sp_state
+                .as_ref()
+                .map(|s| s.device_name.as_str())
+                .filter(|d| !d.is_empty())
+                .unwrap_or("Click to disconnect")
+        } else {
+            "Use Premium account"
+        };
+        c.label([40, base + 12, side - 58, 20], account_title, 13, 500, TEXT);
+        c.label([40, base + 30, side - 58, 18], account_sub, 11, 400, DIM);
+
+        // Main scrollable content area
         let x = side + 32;
         let width = w - x - 32;
         let mut y = HEAD - a.scroll;
         c.clip([side, HEAD, w - side, h - HEAD - FOOT]);
+
         if a.page == 0 {
-            let hero = (width * 22 / 100).clamp(172, 232);
-            if y + hero >= HEAD {
-                c.banner([x, y, width, hero]);
-                let t = y + hero / 2 - 72;
+            if !connected {
+                // Sleek Spotify PKCE onboarding card
+                let card_h = 264;
+                let cb = [x, y, width, card_h];
+                c.round(cb, 12, RAIL);
+                c.stroke(cb, 12, 0xff2a2a2a, 1.);
                 c.label(
-                    [x + 30, t, 300, 20],
-                    "V E N A V A    S E L E C T S",
-                    12,
+                    [x + 28, y + 26, width - 56, 20],
+                    "S P O T I F Y   P R E M I U M",
+                    11,
                     700,
                     self.accent,
                 );
                 c.label(
-                    [x + 28, t + 16, width - 56, 63],
-                    if a.alternate {
-                        "Blue Hour"
-                    } else {
-                        "Night Drive"
-                    },
-                    44,
+                    [x + 28, y + 48, width - 56, 46],
+                    "Every song, original artists, real art.",
+                    32,
                     700,
                     TEXT,
                 );
                 c.label(
-                    [x + 31, t + 74, width - 60, 23],
-                    if a.alternate {
-                        "Slow jazz for the last light of day."
-                    } else {
-                        "Neon synths and late-night electronica."
-                    },
-                    15,
-                    500,
-                    TEXT,
+                    [x + 28, y + 96, width - 56, 22],
+                    "Create a free app at developer.spotify.com with redirect URI:  http://127.0.0.1:8888/callback",
+                    13,
+                    400,
+                    DIM,
                 );
-                self.pill(x + 30, t + 109, 118, Hero, "Play mix", 0xe768)
+                c.label(
+                    [x + 28, y + 119, width - 56, 20],
+                    "Paste your Client ID below. No client secret is needed (OAuth PKCE). Keep Spotify Desktop open in the background for audio.",
+                    13,
+                    400,
+                    MUTED,
+                );
+
+                // Client ID input box
+                let id_b = client_id_box(w);
+                let id_b = [id_b[0], y + 166, id_b[2], 40];
+                let id_hot = self.hit(id_b, ClientIdBox);
+                c.round(id_b, 8, FIELD);
+                c.stroke(
+                    id_b,
+                    8,
+                    0xff000000
+                        | if a.editing_id {
+                            self.accent
+                        } else if id_hot {
+                            MUTED
+                        } else {
+                            0x2a2a2a
+                        },
+                    1.,
+                );
+                if a.client_id_input.is_empty() && !a.editing_id {
+                    c.label(
+                        [id_b[0] + 14, id_b[1], id_b[2] - 28, 40],
+                        "Paste Spotify Client ID",
+                        13,
+                        400,
+                        DIM,
+                    );
+                } else if !a.editing_id {
+                    c.label(
+                        [id_b[0] + 14, id_b[1], id_b[2] - 28, 40],
+                        &a.client_id_input,
+                        13,
+                        400,
+                        TEXT,
+                    );
+                }
+
+                // Connect button right beside it
+                let cx = id_b[0] + id_b[2] + 14;
+                self.pill(
+                    cx,
+                    y + 168,
+                    156,
+                    ConnectSpotify,
+                    if a.sp_connecting {
+                        "Waiting…"
+                    } else {
+                        "Connect Spotify"
+                    },
+                    0xe768,
+                );
+                y += card_h + 24;
+            } else {
+                // Connected hero banner
+                let hero = (width * 22 / 100).clamp(168, 224);
+                if y + hero >= HEAD {
+                    c.banner([x, y, width, hero]);
+                    let t = y + hero / 2 - 68;
+                    c.label(
+                        [x + 30, t, 360, 20],
+                        "V E N A V A   ×   S P O T I F Y",
+                        12,
+                        700,
+                        self.accent,
+                    );
+                    c.label(
+                        [x + 28, t + 18, width - 56, 56],
+                        if a.alternate {
+                            "Blue Hour"
+                        } else {
+                            "Your Spotify Library"
+                        },
+                        40,
+                        700,
+                        TEXT,
+                    );
+                    let subtitle = if let Some(st) = &a.sp_state && !st.device_name.is_empty() {
+                        format!("Playing via {}", st.device_name)
+                    } else {
+                        "Search any artist, play your playlists and liked songs.".into()
+                    };
+                    c.label([x + 31, t + 72, width - 60, 22], &subtitle, 14, 500, TEXT);
+                    self.pill(x + 30, t + 104, 128, Hero, "Resume", 0xe768);
+                }
+                y += hero + 22;
+
+                // Playlists card row if available
+                if !a.playlists.is_empty() {
+                    let count = a.playlists.len().min(6);
+                    let size = (width - 5 * 14) / 6;
+                    c.label([x, y, width - 42, 32], "Your playlists", 22, 700, TEXT);
+                    self.button([x + width - 36, y, 36, 32], Refresh, 0xe72c, 16, false);
+                    for (i, pl) in a.playlists.iter().take(count).enumerate() {
+                        let left = x + (width + 14) * i as i32 / 6;
+                        let b = [left, y + 44, size, size];
+                        let hot = self.hit(b, PlaylistCard(i));
+                        c.cover(b, 10, pl.art.as_deref(), art(&Track {
+                            source: crate::library::Source::Unsupported,
+                            title: pl.name.clone(),
+                            artist: String::new(),
+                            album: String::new(),
+                            secs: 0,
+                            art: Option::None,
+                        }), hwnd);
+                        if hot {
+                            c.stroke(b, 10, 0xf0f59b00, 1.5);
+                        } else {
+                            c.stroke(b, 10, 0x14ffffff, 1.);
+                        }
+                        c.label(
+                            [left + 2, y + size + 50, size - 4, 20],
+                            &pl.name,
+                            13,
+                            600,
+                            if hot { self.accent } else { TEXT },
+                        );
+                        c.label(
+                            [left + 2, y + size + 69, size - 4, 16],
+                            &format!("{} tracks", pl.count),
+                            11,
+                            400,
+                            DIM,
+                        );
+                    }
+                    y += size + 102;
+                }
             }
-            y += hero + 19;
+
+            // Quick mood searches
             let size = (width - 5 * 14) / 6;
             if y + size + 60 >= HEAD {
                 c.label([x, y, width, 33], "Find your mood", 22, 700, TEXT);
@@ -336,7 +500,7 @@ impl View<'_, '_> {
                     let t = a.mood[i];
                     c.card(b, [20, 2, 3, 13, 5, 21][i], t * t * (3. - 2. * t));
                     c.label(
-                        [left + 11, y + size + 7, size - 14, 30],
+                        [left + 12, y + size + 10, size - 20, 28],
                         name,
                         if size < 100 { 13 } else { 15 },
                         700,
@@ -344,129 +508,118 @@ impl View<'_, '_> {
                     );
                 }
             }
-            y += size + 65;
-            c.label([x, y, width - 42, 34], "Trending on Audius", 22, 650, TEXT);
-            self.button([x + width - 36, y, 36, 34], Refresh, 0xe72c, 16, false);
-            y += 46;
-        } else {
-            if a.page == 5 && a.title == "Midnight companion" {
-                c.photo([x, y, 68, 68], 17, 28);
+            y += size + 68;
+            if connected && !a.rows.is_empty() {
+                c.label([x, y, width - 42, 34], "Recently played", 22, 650, TEXT);
+                self.button([x + width - 36, y, 36, 34], Refresh, 0xe72c, 16, false);
+                y += 46;
             }
+        } else {
             let title = if a.page == 5 {
                 a.title.as_str()
             } else {
                 NAV[a.page]
             };
-            let inset = if a.page == 5 && a.title == "Midnight companion" {
-                82
-            } else {
-                0
-            };
-            c.label(
-                [x + inset, y, width - 144 - inset, 50],
-                title,
-                32,
-                700,
-                TEXT,
-            );
+            c.label([x, y, width - 144, 50], title, 32, 700, TEXT);
             if !a.rows.is_empty() {
                 self.pill(x + width - 115, y + 7, 115, PlayAll, "Play all", 0xe768)
             }
+            let source_label = if a.page == 1 {
+                "Local"
+            } else if a.spotify.is_connected() {
+                "Spotify"
+            } else {
+                "Venava"
+            };
             c.label(
-                [x + inset, y + 52, width - inset, 24],
-                &format!(
-                    "{} tracks  ·  {}",
-                    a.rows.len(),
-                    if a.page == 5 { "Audius" } else { "Venava" }
-                ),
+                [x, y + 52, width, 24],
+                &format!("{} tracks  ·  {source_label}", a.rows.len()),
                 14,
                 450,
                 DIM,
             );
             y += 88;
         }
-        if a.rows.is_empty() {
-            let message = if a.loading && (a.page == 0 || a.page == 5) {
-                "Loading music…"
-            } else if !a.error.is_empty() {
-                &a.error
-            } else {
-                match a.page {
-                    0 | 5 => "No tracks found. Try another search.",
-                    1 if a.filter.is_empty() => "Add a music folder to start listening offline.",
-                    2 => "Use the heart beside a song to save it here.",
-                    3 => "Songs you play will appear here.",
-                    4 => "Play a song to start your queue.",
-                    _ => "No matching tracks.",
+
+        if a.page != 0 || (connected && !a.rows.is_empty()) {
+            if a.rows.is_empty() {
+                let message = if a.loading {
+                    "Loading from Spotify…"
+                } else if !a.error.is_empty() {
+                    &a.error
+                } else {
+                    match a.page {
+                        1 if a.filter.is_empty() => "Add a music folder to start listening offline.",
+                        2 => "Use the heart beside a song to save it here.",
+                        3 => "Songs you play will appear here.",
+                        4 => "Play a song to start your queue.",
+                        5 => "No matching tracks found on Spotify.",
+                        _ => "No tracks to show yet.",
+                    }
+                };
+                c.label([x, y + 10, width, 34], message, 16, 450, DIM);
+                if a.page == 1 {
+                    self.pill(x, y + 60, 144, Folder, "Add folder", 0xe8b7)
                 }
-            };
-            c.label([x, y + 10, width, 34], message, 16, 450, DIM);
-            if a.page == 1 {
-                self.pill(x, y + 60, 144, Folder, "Add folder", 0xe8b7)
+                if a.page == 5 && !a.loading {
+                    self.pill(x, y + 60, 118, Refresh, "Retry", 0xe72c)
+                }
+                y += 120;
             }
-            if matches!(a.page, 0 | 5) && !a.loading {
-                self.pill(x, y + 60, 118, Refresh, "Retry", 0xe72c)
+            let first = ((HEAD - y) / ROW).max(0) as usize;
+            for (i, t) in a.rows.iter().enumerate().skip(first) {
+                let top = y + ROW * i as i32;
+                if top >= h - FOOT {
+                    break;
+                }
+                let current = a.current_song().is_some_and(|p| p.source == t.source);
+                let hot = self.hit([x, top, width, 64], Row(i));
+                if current || hot {
+                    c.round([x, top, width, 64], 8, if hot { ACTIVE } else { FIELD })
+                }
+                if current {
+                    c.round([x + 3, top + 22, 3, 20], 2, self.accent);
+                }
+                c.cover(
+                    [x + 11, top + 10, 44, 44],
+                    6,
+                    t.art.as_deref(),
+                    art(t),
+                    hwnd,
+                );
+                let tw = (width * 55 / 100).min(width - 174);
+                c.label(
+                    [x + 68, top + 8, tw - 72, 24],
+                    &t.title,
+                    15,
+                    500,
+                    if current { self.accent } else { TEXT },
+                );
+                c.label([x + 68, top + 32, tw - 72, 21], &t.artist, 13, 400, DIM);
+                if !t.album.is_empty() {
+                    let left = x + tw + 15;
+                    let max_bw = (width - tw - 141).max(0);
+                    if max_bw > 44 {
+                        let bw = (c.measure(&t.album, 12, 500) + 22).min(max_bw);
+                        let badge = [left, top + 20, bw, 24];
+                        c.round(badge, 12, FIELD);
+                        c.stroke(badge, 12, 0xff2a2a2a, 1.);
+                        c.label([left + 11, top + 19, bw - 18, 25], &t.album, 12, 500, DIM)
+                    }
+                }
+                let liked = a.liked(t);
+                self.button(
+                    [x + width - 115, top + 14, 36, 36],
+                    Like(i),
+                    if liked { 0xeb52 } else { 0xeb51 },
+                    16,
+                    liked,
+                );
+                c.clock([x + width - 64, top, 62, 64], t.secs, 13, DIM);
             }
-            y += 120;
+            y += ROW * a.rows.len() as i32;
         }
-        let first = ((HEAD - y) / ROW).max(0) as usize;
-        for (i, t) in a.rows.iter().enumerate().skip(first) {
-            let top = y + ROW * i as i32;
-            if top >= h - FOOT {
-                break;
-            }
-            let current = a.player.current().is_some_and(|p| p.source == t.source);
-            let hot = self.hit([x, top, width, 64], Row(i));
-            if current || hot {
-                c.round([x, top, width, 64], 8, if hot { ACTIVE } else { FIELD })
-            }
-            c.photo([x + 9, top + 10, 44, 44], 6, art(t));
-            let tw = (width * 55 / 100).min(width - 174);
-            c.label(
-                [x + 66, top + 8, tw - 70, 24],
-                &t.title,
-                15,
-                500,
-                if current { self.accent } else { TEXT },
-            );
-            c.label([x + 66, top + 32, tw - 70, 21], &t.artist, 13, 400, DIM);
-            if !t.album.is_empty() {
-                let left = x + tw + 15;
-                let bw = (c.measure(&t.album, 12, 500) + 22).min(width - tw - 141);
-                let badge = [left, top + 20, bw, 24];
-                c.round(badge, 12, FIELD);
-                c.stroke(badge, 12, 0xff2a2a2a, 1.);
-                c.label([left + 11, top + 19, bw - 18, 25], &t.album, 12, 500, DIM)
-            }
-            let liked = a.liked(t);
-            self.button(
-                [x + width - 115, top + 14, 36, 36],
-                Like(i),
-                if liked { 0xeb52 } else { 0xeb51 },
-                16,
-                liked,
-            );
-            c.clock([x + width - 64, top, 62, 64], t.secs, 13, DIM);
-        }
-        y += ROW * a.rows.len() as i32;
-        if a.page == 0 {
-            c.label(
-                [x, y + 19, width, 36],
-                "From the jazz archives",
-                22,
-                650,
-                TEXT,
-            );
-            for (i, name) in ARTISTS.iter().enumerate() {
-                let l = x + i as i32 * (width + 12) / 3;
-                let b = [l, y + 67, (width - 24) / 3, 72];
-                let hot = self.hit(b, Artist(i));
-                c.round(b, 12, if hot { ACTIVE } else { BAR });
-                c.photo([l + 10, y + 77, 52, 52], 8, 16 + i);
-                c.label([l + 71, y + 67, b[2] - 75, 72], name, 14, 600, TEXT);
-            }
-            y += 158;
-        }
+
         c.unclip();
         let content = y + a.scroll + 25;
         let end = h - FOOT;
@@ -485,6 +638,8 @@ impl View<'_, '_> {
                 MUTED,
             );
         }
+
+        // Top bar
         c.fill([side, 0, w - side, HEAD], BG);
         let b = search_box(w);
         let hot = self.hit(b, Search);
@@ -507,7 +662,7 @@ impl View<'_, '_> {
             c.label(
                 [x + 43, 20, b[2] - 64, 37],
                 if matches!(a.page, 0 | 5) {
-                    "Search Audius for songs or artists"
+                    "Search songs, artists or albums"
                 } else {
                     "Filter this list"
                 },
@@ -534,6 +689,8 @@ impl View<'_, '_> {
             );
             c.label([left + 35, 20, 41, 37], label, 13, 500, TEXT)
         }
+
+        // Toast notice
         if !a.notice.is_empty() {
             c.round([side + 20, end - 52, w - side - 40, 43], 10, ACTIVE);
             c.label(
@@ -545,6 +702,7 @@ impl View<'_, '_> {
             )
         }
     }
+
     fn slider(&mut self, b: Box2, value: f64, action: Action) {
         let [x, y, w, h] = b;
         let hot = self.hit(b, action) || self.app.drag == action;
@@ -561,11 +719,14 @@ impl View<'_, '_> {
             self.c.round([x + n - 5, mid - 5, 10, 10], 5, self.accent)
         }
     }
+
     fn footer(&mut self) {
         let (a, c) = (self.app, self.c);
         let (w, h) = (a.w, a.h);
         let p = &a.player;
         let dock = a.dock;
+        let hwnd = a.hwnd as usize;
+        let playing = a.is_playing();
         let y = if dock { 0 } else { h - FOOT };
         let cy = if dock { (h - 10) / 2 } else { y + 48 };
         c.fill([0, y, w, h - y], BAR);
@@ -575,13 +736,19 @@ impl View<'_, '_> {
         let title_end = if dock { w - 205 } else { w * 26 / 100 - 20 };
         let title_x = left + sz + 13;
         let mut title = "Ready to play";
-        let mut artist = "Pick a song or mix";
-        if let Some(t) = p.current() {
-            c.photo([left, cy - sz / 2, sz, sz], 9, art(t));
+        let mut artist = "Connect Spotify or open local music";
+        if let Some(t) = a.current_song() {
+            c.cover(
+                [left, cy - sz / 2, sz, sz],
+                9,
+                t.art.as_deref(),
+                art(t),
+                hwnd,
+            );
             title = &t.title;
-            artist = if p.failed {
+            artist = if !a.sp_active && p.failed {
                 "Playback unavailable"
-            } else if p.buffering && p.playing {
+            } else if !a.sp_active && p.buffering && p.playing {
                 "Buffering…"
             } else {
                 &t.artist
@@ -632,8 +799,8 @@ impl View<'_, '_> {
         let b = [mid - 18, py - 18, 36, 36];
         let hot = self.hit(b, Toggle);
         c.round(b, 18, if hot { PRESSED } else { self.accent });
-        c.icon(b, if p.playing { 0xe769 } else { 0xe768 }, 18, BG);
-        let (pos, len) = p.timeline();
+        c.icon(b, if playing { 0xe769 } else { 0xe768 }, 18, BG);
+        let (pos, len) = a.timeline();
         let b = seek_box(w, h, dock);
         self.slider(b, pos / len.max(1.), Seek);
         if !dock {

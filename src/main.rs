@@ -1,11 +1,10 @@
 #![windows_subsystem = "windows"]
 mod app;
-mod catalog;
+mod artwork;
 mod draw;
 mod library;
 mod player;
 mod spotify;
-mod streams;
 mod typeface;
 mod ui;
 mod win;

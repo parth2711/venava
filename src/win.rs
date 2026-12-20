@@ -244,7 +244,7 @@ impl App {
                                 | Action::Like(_)
                                 | Action::Hero
                                 | Action::Mix(_)
-                                | Action::Artist(_)
+                                | Action::PlaylistCard(_)
                                 | Action::Refresh
                                 | Action::PlayAll
                         );
@@ -300,8 +300,7 @@ impl App {
                 self.rebuild();
                 self.scroll = 0
             }
-            VK_RETURN if ctrl && self.editing => self.act(Spotify),
-            VK_RETURN if self.editing => self.search(),
+            VK_RETURN if self.editing || self.editing_id => self.search(),
             0x46 if ctrl && !self.dock => self.act(Search),
             0x44 if ctrl => self.switch_dock(),
             0x4f if ctrl => self.act(Folder),
@@ -366,19 +365,25 @@ impl App {
                 if event == EN_CHANGE {
                     let mut s = [0u16; 256];
                     let n = GetWindowTextW(self.edit, s.as_mut_ptr(), 256);
-                    self.query = String::from_utf16_lossy(&s[..n as usize]);
-                    if !matches!(self.page, 0 | 5) {
-                        self.filter = self.query.trim().to_lowercase();
-                        self.scroll = 0;
-                        self.rebuild()
+                    let text = String::from_utf16_lossy(&s[..n as usize]);
+                    if self.editing_id {
+                        self.client_id_input = text;
+                    } else {
+                        self.query = text;
+                        if !matches!(self.page, 0 | 5) {
+                            self.filter = self.query.trim().to_lowercase();
+                            self.scroll = 0;
+                            self.rebuild()
+                        }
                     }
                 } else if event == EN_KILLFOCUS {
                     self.editing = false;
-                    if self.query.is_empty() {
-                        ShowWindow(self.edit, SW_HIDE);
-                    }
+                    self.editing_id = false;
+                    ShowWindow(self.edit, SW_HIDE);
                 } else if event == EN_SETFOCUS {
-                    self.editing = true
+                    if !self.editing_id {
+                        self.editing = true
+                    }
                 }
             }
             WM_MOUSEWHEEL if !self.dock => {
@@ -409,8 +414,6 @@ impl App {
                     let mut track=TRACKMOUSEEVENT{cbSize:size_of::<TRACKMOUSEEVENT>() as _,hwndTrack:hwnd,dwFlags:TME_LEAVE,dwHoverTime:0};
                     TrackMouseEvent(&mut track);
                 }
-                KillTimer(hwnd,4);
-                if matches!(hit,A::Row(_)){SetTimer(hwnd,4,420,None);}
                 self.redraw_action(old);
                 self.redraw_action(hit);
                 return Some(0)
@@ -421,12 +424,11 @@ impl App {
             }
             WM_LBUTTONDOWN => {
                 let action = self.hit(point);
-                if action != A::Search {
+                if action != A::Search && action != A::ClientIdBox {
                     self.editing = false;
+                    self.editing_id = false;
                     SetFocus(hwnd);
-                    if self.query.is_empty() {
-                        ShowWindow(self.edit, SW_HIDE);
-                    }
+                    ShowWindow(self.edit, SW_HIDE);
                 }
                 if matches!(action, A::Volume | A::Seek) {
                     SetCapture(hwnd);
@@ -447,10 +449,9 @@ impl App {
                 self.hover=A::None;
                 if self.mood.iter().any(|&v|v>0.){SetTimer(hwnd,3,10,None);}
             }
-            WM_TIMER if wp==4=>{
-                KillTimer(hwnd,4);
-                if let A::Row(i)=self.hover && let Some(t)=self.rows.get(i){crate::streams::prepare(t)}
-                return Some(0)
+            WM_TIMER if wp == 5 => {
+                self.poll_spotify();
+                return Some(0);
             }
             WM_TIMER if wp==3=>{
                 let step=self.animate_at.elapsed().as_secs_f32()/0.14;
@@ -599,8 +600,9 @@ pub unsafe fn run() -> windows::core::Result<()> {
     })?;
     let mut app = App::new(hwnd, edit, lib)?;
     app.layout();
-    app.fetch("", "", false);
-    app.warm_mix();
+    if app.spotify.is_connected() {
+        app.sync_spotify();
+    }
     APP.with_borrow_mut(|s| *s = Some(app));
     ShowWindow(hwnd, SW_SHOW);
     let mut msg = MSG::default();

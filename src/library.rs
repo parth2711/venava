@@ -11,7 +11,9 @@ pub type Song = Arc<Track>;
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub enum Source {
     Local(PathBuf),
-    Audius(String),
+    Spotify(String),
+    #[serde(other)]
+    Unsupported,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -21,6 +23,8 @@ pub struct Track {
     pub artist: String,
     pub album: String,
     pub secs: u64,
+    #[serde(default)]
+    pub art: Option<String>,
 }
 impl Track {
     pub fn matches(&self, filter: &str) -> bool {
@@ -35,7 +39,14 @@ impl Track {
                 "file:///{}",
                 encode(&path.to_string_lossy().replace('\\', "/"), true)
             ),
-            Source::Audius(id) => format!("https://api.audius.co/v1/tracks/{id}/stream"),
+            Source::Spotify(id) => format!("spotify:track:{id}"),
+            Source::Unsupported => String::new(),
+        }
+    }
+    pub fn spotify_id(&self) -> Option<&str> {
+        match &self.source {
+            Source::Spotify(id) => Some(id.as_str()),
+            _ => None,
         }
     }
 }
@@ -104,7 +115,13 @@ impl Library {
             path
         };
         match fs::read(file) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Ok(bytes) => {
+                let mut lib: Self = serde_json::from_slice(&bytes)?;
+                lib.songs.retain(|t| t.source != Source::Unsupported);
+                lib.likes.retain(|t| t.source != Source::Unsupported);
+                lib.recent.retain(|t| t.source != Source::Unsupported);
+                Ok(lib)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
         }
@@ -148,6 +165,7 @@ fn local(path: PathBuf) -> Song {
             .map(|f| f.properties().duration().as_secs())
             .unwrap_or(0),
         source: Source::Local(path),
+        art: None,
     })
 }
 
