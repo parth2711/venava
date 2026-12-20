@@ -11,7 +11,7 @@ pub type Song = Arc<Track>;
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub enum Source {
     Local(PathBuf),
-    Spotify(String),
+    Online(String),
     #[serde(other)]
     Unsupported,
 }
@@ -39,13 +39,13 @@ impl Track {
                 "file:///{}",
                 encode(&path.to_string_lossy().replace('\\', "/"), true)
             ),
-            Source::Spotify(id) => format!("spotify:track:{id}"),
+            Source::Online(id) => format!("https://music.youtube.com/watch?v={id}"),
             Source::Unsupported => String::new(),
         }
     }
-    pub fn spotify_id(&self) -> Option<&str> {
+    pub fn online_id(&self) -> Option<&str> {
         match &self.source {
-            Source::Spotify(id) => Some(id.as_str()),
+            Source::Online(id) => Some(id.as_str()),
             _ => None,
         }
     }

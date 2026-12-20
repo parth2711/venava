@@ -4,10 +4,10 @@ mod artwork;
 mod draw;
 mod library;
 mod player;
-mod spotify;
 mod typeface;
 mod ui;
 mod win;
+mod ytmusic;
 use app::App;
 
 fn main() {
