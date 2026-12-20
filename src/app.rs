@@ -18,6 +18,8 @@ use windows_sys::Win32::{
 };
 
 pub enum Update {
+    Spotify(bool),
+    Featured(Vec<Song>),
     Tracks(usize, Option<Vec<Song>>, bool),
     Files(Vec<Song>),
 }
@@ -41,6 +43,9 @@ pub struct App {
     pub scroll: i32,
     pub max_scroll: Cell<i32>,
     pub hover: Action,
+    pub mood: [f32; 6],
+    pub animate_at: std::time::Instant,
+    featured: Vec<Song>,
     pub hits: Vec<(Box2, Action)>,
     pub drag: Action,
     pub dock: bool,
@@ -84,6 +89,9 @@ impl App {
             scroll: 0,
             max_scroll: Cell::new(0),
             hover: Action::None,
+            mood: [0.; 6],
+            animate_at: std::time::Instant::now(),
+            featured: vec![],
             hits: vec![],
             drag: Action::None,
             dock: false,
@@ -141,15 +149,31 @@ impl App {
             }
         });
     }
+    pub fn warm_mix(&self) {
+        self.spawn(|| {
+            let songs = catalog::search("synthwave").unwrap_or_default();
+            if let Some(first) = songs.first() {
+                crate::streams::prepare(first);
+            }
+            Update::Featured(songs)
+        })
+    }
     pub fn receive(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
+                Update::Spotify(false) => {
+                    self.toast("Start playback in Spotify Desktop to enable its controls.")
+                }
+                Update::Featured(songs) => self.featured = songs,
                 Update::Tracks(id, result, play) if self.request == id => {
                     self.loading = false;
                     if result.is_none() {
                         self.error = "Audius is unavailable. Retry or play your local music.".into()
                     }
                     let songs = result.unwrap_or_default();
+                    if !play && let Some(first) = songs.first() {
+                        crate::streams::prepare(first);
+                    }
                     if self.page == 0 {
                         self.trending = songs
                     } else {
@@ -190,6 +214,13 @@ impl App {
         self.error.clear();
         self.rows.clear();
         self.scroll = 0;
+        if term == "synthwave" && play && !self.featured.is_empty() {
+            self.online = self.featured.clone();
+            self.loading = false;
+            self.rebuild();
+            self.select(0);
+            return;
+        }
         let q = self.term.clone();
         self.spawn(move || Update::Tracks(id, catalog::search(&q), play));
     }
@@ -263,6 +294,12 @@ impl App {
             self.failure()
         } else if let Some(t) = self.player.current() {
             self.lib.remember(t);
+            if !self.player.shuffle
+                && !self.player.repeat
+                && let Some(next) = self.player.queue.get(i + 1)
+            {
+                crate::streams::prepare(next)
+            }
         }
     }
     pub fn step(&mut self, back: bool, auto: bool) {
@@ -333,6 +370,21 @@ impl App {
             self.clicks = 0
         }
         match action {
+            Spotify => {
+                if crate::spotify::open(&self.query) {
+                    if self.player.playing {
+                        let _ = self.player.toggle();
+                    }
+                } else {
+                    self.toast("Unable to launch Spotify.")
+                }
+            }
+            Remote(cmd) => {
+                if cmd == crate::spotify::Command::Toggle && self.player.playing {
+                    let _ = self.player.toggle();
+                }
+                self.spawn(move || Update::Spotify(crate::spotify::control(cmd)))
+            }
             Nav(page) => self.nav(page),
             Refresh => {
                 if self.page == 0 {
@@ -386,7 +438,7 @@ impl App {
                     self.lib.like(t);
                     if self.page == 2 {
                         self.rebuild();
-                        self.scroll = self.scroll.min((self.max_scroll.get() - 62).max(0))
+                        self.scroll = self.scroll.min((self.max_scroll.get() - ROW).max(0))
                     }
                     self.save()
                 }

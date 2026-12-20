@@ -31,7 +31,7 @@ pub fn get(url: &str, limit: usize) -> Option<Vec<u8>> {
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
     unsafe {
         let session = Handle::new(WinHttpOpen(
-            wide("Flay/0.1").as_ptr(),
+            wide("Venava/0.2").as_ptr(),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             null(),
             null(),

@@ -1,13 +1,17 @@
 use crate::{App, draw::*, library::Track};
 
-pub const BG: u32 = 0x151417;
-const RAIL: u32 = 0x100f12;
-const BAR: u32 = 0x201e22;
-pub const TEXT: u32 = 0xfff8ee;
-pub const DIM: u32 = 0xb5aeb5;
-pub const ACC: u32 = 0xffb692;
-const ACTIVE: u32 = 0x382a29;
-pub const FIELD: u32 = 0x28262b;
+pub const BG: u32 = 0x0d0d0d;
+const RAIL: u32 = 0x141414;
+const BAR: u32 = RAIL;
+const BORDER: u32 = 0x222222;
+pub const TEXT: u32 = 0xf5f5f5;
+pub const DIM: u32 = 0x8a8a8a;
+const MUTED: u32 = 0x5c5c5c;
+pub const ACC: u32 = 0xf59b00;
+const PRESSED: u32 = 0xe07b00;
+const ACTIVE: u32 = 0x1f1f1f;
+pub const FIELD: u32 = 0x1a1a1a;
+pub const ROW: i32 = 68;
 pub const FOOT: i32 = 96;
 pub const HEAD: i32 = 78;
 pub const MIXES: [&str; 6] = ["Ambient", "Hip-hop", "Lo-fi", "Dance", "Jazz", "Indie"];
@@ -29,6 +33,8 @@ pub enum Action {
     Search,
     Clear,
     Folder,
+    Spotify,
+    Remote(crate::spotify::Command),
     Dock,
     Tray,
     Row(usize),
@@ -72,8 +78,10 @@ pub fn art(t: &Track) -> usize {
         ),
         ("hip-hop|hip hop|rap |trap", &[2, 3, 8, 9, 19, 24, 25]),
         ("lo-fi|lofi|lo fi", &[3, 10, 14, 19, 20, 23, 25, 26]),
+        ("dubstep", &[13, 12, 23]),
+        ("trance", &[22, 23, 4]),
         (
-            "dance|edm|techno|rave|dubstep|trance|festival|house|electronic",
+            "dance|edm|techno|rave|festival|house|electronic",
             &[4, 7, 8, 12, 13, 23],
         ),
         ("jazz|swing|blues|soul|r&b", &[5, 9, 10, 11]),
@@ -102,11 +110,11 @@ pub fn time(n: u64) -> String {
     format!("{}:{:02}", n / 60, n % 60)
 }
 pub fn rail(w: i32) -> i32 {
-    if w < 980 { 174 } else { 204 }
+    if w < 980 { 184 } else { 206 }
 }
 pub fn search_box(w: i32) -> Box2 {
     let x = rail(w) + 32;
-    [x, 19, (w - x - 215).min(478), 41]
+    [x, 21, (w - x - 210).min(484), 36]
 }
 pub fn seek_box(w: i32, h: i32, dock: bool) -> Box2 {
     if dock {
@@ -146,7 +154,7 @@ impl View<'_, '_> {
     fn button(&mut self, b: Box2, a: Action, code: u32, size: i32, active: bool) {
         let hot = self.hit(b, a);
         if hot {
-            self.c.round(b, 10, 0x39353b)
+            self.c.round(b, 8, ACTIVE)
         }
         self.c.icon(
             b,
@@ -162,11 +170,14 @@ impl View<'_, '_> {
         );
     }
     fn pill(&mut self, x: i32, y: i32, w: i32, a: Action, text: &str, icon: u32) {
-        let b = [x, y, w, 38];
-        let hot = self.hit(b, a);
-        self.c.round(b, 19, if hot { TEXT } else { self.accent });
-        self.c.icon([x + 13, y, 23, 38], icon, 15, BG);
-        self.c.label([x + 42, y, w - 46, 37], text, 14, 650, BG)
+        let hot = self.hit([x, y, w, 36], a);
+        let top = y - i32::from(hot);
+        self.c
+            .round([x, top, w, 36], 18, if hot { PRESSED } else { self.accent });
+        let left = x + (w - self.c.measure(text, 14, 500) - 22) / 2;
+        self.c.icon([left, top, 16, 36], icon, 14, BG);
+        self.c
+            .label([left + 23, top, w - 30, 36], text, 14, 500, BG)
     }
     fn page(&mut self) {
         let (a, c) = (self.app, self.c);
@@ -174,66 +185,118 @@ impl View<'_, '_> {
         let side = rail(w);
         c.fill([0, 0, w, h], BG);
         c.fill([0, 0, side, h], RAIL);
+        c.fill([side - 1, 0, 1, h], BORDER);
         self.hit([16, 12, side - 32, 48], Secret);
-        c.icon([20, 16, 40, 42], 0xe8d6, 32, self.accent);
-        c.label([65, 9, 96, 52], "flay", 32, 750, TEXT);
+        c.icon([20, 15, 32, 44], 0xe8d6, 26, self.accent);
+        c.label([58, 13, side - 65, 46], "venava", 29, 700, TEXT);
         for (i, code) in [0xe80f, 0xe8b7, 0xeb51, 0xe823, 0xea37].iter().enumerate() {
-            let y = if i == 0 { 83 } else { 119 + 46 * i as i32 };
-            let b = [13, y, side - 26, 41];
+            let y = if i == 0 { 79 } else { 111 + 44 * i as i32 };
             let selected = i == a.page;
+            let b = [12, y, side - 24, 39];
             let hot = self.hit(b, Nav(i));
             if hot || selected {
-                c.round(b, 10, if selected { ACTIVE } else { BAR })
+                c.round(b, 7, ACTIVE)
             }
-            let col = if selected {
-                self.accent
-            } else if hot {
-                TEXT
-            } else {
-                DIM
-            };
-            c.icon([22, y, 32, 41], *code, 18, col);
-            c.label([62, y, side - 77, 40], NAV[i], 15, 550, col);
+            if selected {
+                c.round([12, y + 9, 3, 21], 1, self.accent)
+            }
+            let col = if selected || hot { TEXT } else { DIM };
+            c.icon(
+                [22, y, 30, 39],
+                *code,
+                18,
+                if selected { self.accent } else { col },
+            );
+            c.label([59, y, side - 72, 39], NAV[i], 14, 500, col);
+            if i == 1 {
+                let n = a.lib.songs.len();
+                let label = if n >= 1000 {
+                    format!("{}k", n / 1000)
+                } else {
+                    n.to_string()
+                };
+                let bw = (c.measure(&label, 11, 500) + 11).max(20);
+                let x = side - bw - 19;
+                c.round([x, y + 10, bw, 19], 6, 0x262626);
+                c.label(
+                    [x + (bw - c.measure(&label, 11, 500)) / 2, y + 9, bw, 20],
+                    &label,
+                    11,
+                    500,
+                    DIM,
+                )
+            }
         }
-        c.label([27, 134, 135, 24], "Y O U R   M U S I C", 11, 650, 0x968e99);
-        c.fill([25, 365, side - 50, 1], 0x302e33);
-        let hot = self.hit([13, 380, side - 26, 44], Folder);
+        c.label([26, 124, side - 30, 24], "YOUR MUSIC", 11, 500, MUTED);
+        c.fill([24, 345, side - 48, 1], BORDER);
+        let hot = self.hit([13, 352, side - 26, 40], Folder);
         c.icon(
-            [21, 380, 32, 44],
+            [21, 352, 32, 40],
             0xe710,
             16,
             if hot { TEXT } else { self.accent },
         );
         c.label(
-            [62, 380, side - 72, 44],
+            [59, 352, side - 71, 40],
             if a.scanning {
                 "Scanning…"
             } else {
                 "Add folder"
             },
             14,
-            550,
+            500,
             if hot { TEXT } else { DIM },
         );
+        use crate::spotify::Command;
+        let base = h - FOOT - 98;
+        c.fill([23, base, side - 46, 1], BORDER);
+        let hot = self.hit([15, base + 7, side - 30, 36], Spotify);
+        let has_query = !a.query.trim().is_empty();
         c.label(
-            [27, h - FOOT - 45, side - 34, 24],
-            &format!("{} local tracks", a.lib.songs.len()),
-            12,
-            400,
-            DIM,
+            [26, base + 7, side - 60, 36],
+            if has_query {
+                "Search Spotify"
+            } else {
+                "Spotify Desktop"
+            },
+            13,
+            500,
+            if hot { self.accent } else { TEXT },
         );
+        c.icon(
+            [side - 47, base + 7, 25, 36],
+            0xe8a7,
+            14,
+            if hot { self.accent } else { DIM },
+        );
+        for (n, (cmd, icon)) in [
+            (Command::Previous, 0xe892),
+            (Command::Toggle, 0xf5b0),
+            (Command::Next, 0xe893),
+        ]
+        .iter()
+        .enumerate()
+        {
+            self.button(
+                [side / 2 - 60 + 44 * n as i32, base + 44, 32, 32],
+                Remote(*cmd),
+                *icon,
+                16,
+                false,
+            );
+        }
         let x = side + 32;
         let width = w - x - 32;
         let mut y = HEAD - a.scroll;
         c.clip([side, HEAD, w - side, h - HEAD - FOOT]);
         if a.page == 0 {
-            let hero = (width / 4).clamp(182, 265);
+            let hero = (width * 22 / 100).clamp(172, 232);
             if y + hero >= HEAD {
-                c.photo([x, y, width, hero], 18, 0);
-                let t = y + hero / 2 - 77;
+                c.banner([x, y, width, hero]);
+                let t = y + hero / 2 - 72;
                 c.label(
                     [x + 30, t, 300, 20],
-                    "F L A Y    S E L E C T S",
+                    "V E N A V A    S E L E C T S",
                     12,
                     700,
                     self.accent,
@@ -245,12 +308,12 @@ impl View<'_, '_> {
                     } else {
                         "Night Drive"
                     },
-                    46,
-                    750,
+                    44,
+                    700,
                     TEXT,
                 );
                 c.label(
-                    [x + 31, t + 81, width - 60, 23],
+                    [x + 31, t + 74, width - 60, 23],
                     if a.alternate {
                         "Slow jazz for the last light of day."
                     } else {
@@ -260,31 +323,28 @@ impl View<'_, '_> {
                     500,
                     TEXT,
                 );
-                self.pill(x + 30, t + 117, 120, Hero, "Play mix", 0xe768)
+                self.pill(x + 30, t + 109, 118, Hero, "Play mix", 0xe768)
             }
             y += hero + 19;
-            let size = (width - 5 * 16) / 6;
-            if y + size + 84 >= HEAD {
-                c.label([x, y, width, 33], "Find your mood", 22, 650, TEXT);
+            let size = (width - 5 * 14) / 6;
+            if y + size + 60 >= HEAD {
+                c.label([x, y, width, 33], "Find your mood", 22, 700, TEXT);
                 for (i, name) in MIXES.iter().enumerate() {
-                    let left = x + (width + 16) * i as i32 / 6;
-                    let hot = self.hit([left, y + 46, size, size + 30], Mix(i));
-                    c.photo([left, y + 46, size, size], 12, i + 1);
+                    let left = x + (width + 14) * i as i32 / 6;
+                    let b = [left, y + 44, size, size];
+                    self.hit(b, Mix(i));
+                    let t = a.mood[i];
+                    c.card(b, [20, 2, 3, 13, 5, 21][i], t * t * (3. - 2. * t));
                     c.label(
-                        [left + 2, y + size + 49, size - 2, 28],
+                        [left + 11, y + size + 7, size - 14, 30],
                         name,
-                        15,
-                        600,
-                        if hot { self.accent } else { TEXT },
+                        if size < 100 { 13 } else { 15 },
+                        700,
+                        TEXT,
                     );
-                    if hot {
-                        let b = [left + size - 41, y + size + 5, 32, 32];
-                        c.round(b, 16, self.accent);
-                        c.icon(b, 0xe768, 14, BG)
-                    }
                 }
             }
-            y += size + 94;
+            y += size + 65;
             c.label([x, y, width - 42, 34], "Trending on Audius", 22, 650, TEXT);
             self.button([x + width - 36, y, 36, 34], Refresh, 0xe72c, 16, false);
             y += 46;
@@ -317,7 +377,7 @@ impl View<'_, '_> {
                 &format!(
                     "{} tracks  ·  {}",
                     a.rows.len(),
-                    if a.page == 5 { "Audius" } else { "Flay" }
+                    if a.page == 5 { "Audius" } else { "Venava" }
                 ),
                 14,
                 450,
@@ -349,45 +409,46 @@ impl View<'_, '_> {
             }
             y += 120;
         }
-        let first = ((HEAD - y) / 62).max(0) as usize;
+        let first = ((HEAD - y) / ROW).max(0) as usize;
         for (i, t) in a.rows.iter().enumerate().skip(first) {
-            let top = y + 62 * i as i32;
+            let top = y + ROW * i as i32;
             if top >= h - FOOT {
                 break;
             }
             let current = a.player.current().is_some_and(|p| p.source == t.source);
-            let hot = self.hit([x, top, width, 60], Row(i));
+            let hot = self.hit([x, top, width, 64], Row(i));
             if current || hot {
-                c.round([x, top, width, 60], 10, if current { ACTIVE } else { BAR })
+                c.round([x, top, width, 64], 8, if hot { ACTIVE } else { FIELD })
             }
-            c.photo([x + 9, top + 8, 44, 44], 7, art(t));
+            c.photo([x + 9, top + 10, 44, 44], 6, art(t));
             let tw = (width * 55 / 100).min(width - 174);
             c.label(
-                [x + 66, top + 6, tw - 70, 24],
+                [x + 66, top + 8, tw - 70, 24],
                 &t.title,
                 15,
-                600,
+                500,
                 if current { self.accent } else { TEXT },
             );
-            c.label([x + 66, top + 29, tw - 70, 22], &t.artist, 13, 400, DIM);
-            c.label(
-                [x + tw + 15, top, width - tw - 137, 60],
-                &t.album,
-                13,
-                400,
-                DIM,
-            );
+            c.label([x + 66, top + 32, tw - 70, 21], &t.artist, 13, 400, DIM);
+            if !t.album.is_empty() {
+                let left = x + tw + 15;
+                let bw = (c.measure(&t.album, 12, 500) + 22).min(width - tw - 141);
+                let badge = [left, top + 20, bw, 24];
+                c.round(badge, 12, FIELD);
+                c.stroke(badge, 12, 0xff2a2a2a, 1.);
+                c.label([left + 11, top + 19, bw - 18, 25], &t.album, 12, 500, DIM)
+            }
             let liked = a.liked(t);
             self.button(
-                [x + width - 111, top + 11, 38, 38],
+                [x + width - 115, top + 14, 36, 36],
                 Like(i),
                 if liked { 0xeb52 } else { 0xeb51 },
                 16,
                 liked,
             );
-            c.label([x + width - 62, top, 58, 60], &time(t.secs), 13, 450, DIM);
+            c.clock([x + width - 64, top, 62, 64], t.secs, 13, DIM);
         }
-        y += 62 * a.rows.len() as i32;
+        y += ROW * a.rows.len() as i32;
         if a.page == 0 {
             c.label(
                 [x, y + 19, width, 36],
@@ -421,43 +482,57 @@ impl View<'_, '_> {
                     thumb,
                 ],
                 2,
-                0x534d56,
+                MUTED,
             );
         }
         c.fill([side, 0, w - side, HEAD], BG);
         let b = search_box(w);
         let hot = self.hit(b, Search);
-        c.round(b, 20, if hot { 0x302e33 } else { FIELD });
-        c.icon([x + 8, 19, 35, 41], 0xe721, 16, DIM);
+        c.round(b, 18, FIELD);
+        c.stroke(
+            b,
+            18,
+            0xff000000
+                | if a.editing {
+                    self.accent
+                } else if hot {
+                    MUTED
+                } else {
+                    0x2a2a2a
+                },
+            1.,
+        );
+        c.icon([x + 8, 21, 33, 36], 0xe721, 16, DIM);
         if a.query.is_empty() && !a.editing {
             c.label(
-                [x + 46, 19, b[2] - 80, 40],
+                [x + 43, 20, b[2] - 64, 37],
                 if matches!(a.page, 0 | 5) {
                     "Search Audius for songs or artists"
                 } else {
                     "Filter this list"
                 },
-                14,
+                13,
                 400,
                 DIM,
             );
         } else {
-            self.button([x + b[2] - 36, 24, 30, 30], Clear, 0xe711, 13, false)
+            self.button([x + b[2] - 35, 24, 30, 30], Clear, 0xe711, 13, false)
         }
         for (action, code, label, left) in [
-            (Tray, 0xe74b, "Tray", w - 198),
-            (Dock, 0xe73f, "Dock", w - 112),
+            (Tray, 0xe74b, "Tray", w - 196),
+            (Dock, 0xe73f, "Dock", w - 110),
         ] {
-            let b = [left, 21, 80, 36];
+            let b = [left, 21, 78, 36];
             let hot = self.hit(b, action);
-            c.round(b, 17, if hot { ACTIVE } else { FIELD });
+            c.round(b, 10, if hot { ACTIVE } else { FIELD });
+            c.stroke(b, 10, 0xff2a2a2a, 1.);
             c.icon(
                 [left + 6, 21, 28, 36],
                 code,
-                15,
+                16,
                 if hot { self.accent } else { DIM },
             );
-            c.label([left + 35, 21, 44, 35], label, 14, 550, TEXT)
+            c.label([left + 35, 20, 41, 37], label, 13, 500, TEXT)
         }
         if !a.notice.is_empty() {
             c.round([side + 20, end - 52, w - side - 40, 43], 10, ACTIVE);
@@ -472,14 +547,18 @@ impl View<'_, '_> {
     }
     fn slider(&mut self, b: Box2, value: f64, action: Action) {
         let [x, y, w, h] = b;
-        let hot = self.hit(b, action);
-        let n = (w as f64 * value.clamp(0., 1.)) as i32;
-        self.c.round([x, y + h / 2 - 2, w, 4], 2, 0x504b52);
+        let hot = self.hit(b, action) || self.app.drag == action;
+        let n = (w as f64 * value.clamp(0., 1.)).round() as i32;
+        let thickness = if hot { 5 } else { 3 };
+        let mid = y + h / 2;
+        self.c
+            .round([x, mid - thickness / 2, w, thickness], 2, 0x2e2e2e);
         if n > 0 {
-            self.c.round([x, y + h / 2 - 2, n, 4], 2, self.accent)
+            self.c
+                .round([x, mid - thickness / 2, n, thickness], 2, self.accent)
         }
-        if hot || action == Volume {
-            self.c.round([x + n - 5, y + h / 2 - 5, 10, 10], 5, TEXT)
+        if hot {
+            self.c.round([x + n - 5, mid - 5, 10, 10], 5, self.accent)
         }
     }
     fn footer(&mut self) {
@@ -490,7 +569,7 @@ impl View<'_, '_> {
         let y = if dock { 0 } else { h - FOOT };
         let cy = if dock { (h - 10) / 2 } else { y + 48 };
         c.fill([0, y, w, h - y], BAR);
-        c.fill([0, y, w, 1], 0x353137);
+        c.fill([0, y, w, 1], BORDER);
         let left = if dock { 12 } else { 24 };
         let sz = if dock { 48 } else { 56 };
         let title_end = if dock { w - 205 } else { w * 26 / 100 - 20 };
@@ -519,18 +598,18 @@ impl View<'_, '_> {
             c.photo([left, cy - sz / 2, sz, sz], 9, 0)
         }
         c.label(
-            [title_x, cy - 24, title_end - title_x, 25],
+            [title_x, cy - 24, title_end - title_x - 5, 25],
             title,
-            15,
-            600,
+            16,
+            700,
             TEXT,
         );
         c.label([title_x, cy, title_end - title_x, 22], artist, 13, 400, DIM);
         let mid = if dock { w - 100 } else { w / 2 };
         let py = if dock { cy } else { y + 32 };
         if !dock {
-            self.button([mid - 118, py - 17, 34, 34], Shuffle, 0xe8b1, 17, p.shuffle);
-            self.button([mid + 84, py - 17, 34, 34], Repeat, 0xe8ed, 17, p.repeat);
+            self.button([mid - 114, py - 18, 36, 36], Shuffle, 0xe8b1, 18, p.shuffle);
+            self.button([mid + 78, py - 18, 36, 36], Repeat, 0xe8ee, 18, p.repeat);
             self.button([w - 222, cy - 18, 36, 36], Nav(4), 0xea37, 18, a.page == 4);
             self.button(
                 [w - 181, cy - 18, 36, 36],
@@ -547,31 +626,19 @@ impl View<'_, '_> {
         } else {
             self.button([w - 39, py - 17, 32, 34], Dock, 0xe740, 16, false)
         }
-        let gap = if dock { 42 } else { 52 };
-        self.button([mid - gap - 16, py - 17, 32, 34], Prev, 0xe892, 18, false);
-        self.button([mid + gap - 16, py - 17, 32, 34], Next, 0xe893, 18, false);
-        let b = [mid - 20, py - 20, 40, 40];
+        let gap = if dock { 41 } else { 48 };
+        self.button([mid - gap - 17, py - 17, 34, 34], Prev, 0xe892, 18, false);
+        self.button([mid + gap - 17, py - 17, 34, 34], Next, 0xe893, 18, false);
+        let b = [mid - 18, py - 18, 36, 36];
         let hot = self.hit(b, Toggle);
-        c.round(b, 20, if hot { TEXT } else { self.accent });
+        c.round(b, 18, if hot { PRESSED } else { self.accent });
         c.icon(b, if p.playing { 0xe769 } else { 0xe768 }, 18, BG);
         let (pos, len) = p.timeline();
         let b = seek_box(w, h, dock);
         self.slider(b, pos / len.max(1.), Seek);
         if !dock {
-            c.label(
-                [b[0] - 46, b[1] - 2, 44, 24],
-                &time(pos as u64),
-                12,
-                450,
-                DIM,
-            );
-            c.label(
-                [b[0] + b[2] + 12, b[1] - 2, 50, 24],
-                &time(len as u64),
-                12,
-                450,
-                DIM,
-            );
+            c.clock([b[0] - 54, b[1] - 2, 52, 24], pos as u64, 12, DIM);
+            c.clock([b[0] + b[2] + 12, b[1] - 2, 54, 24], len as u64, 12, DIM);
         }
     }
 }
