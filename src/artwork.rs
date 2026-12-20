@@ -1,7 +1,7 @@
-//! Lightweight async album art cache for real Spotify covers.
+//! Lightweight async album art cache for real album covers.
 //! Downloads on a background worker thread, caches on disk + memory,
 //! and notifies the Win32 window when a cover finishes loading.
-use crate::{spotify::download_bytes, win::READY};
+use crate::{win::READY, ytmusic::download_bytes};
 use std::{
     collections::{HashMap, HashSet},
     fs,

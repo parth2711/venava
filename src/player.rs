@@ -148,6 +148,15 @@ impl Player {
         let uri = t.uri();
         self.play_uri(uri)
     }
+    pub fn start_resolved(&mut self, index: usize, resolved_url: String) -> Result<()> {
+        if index >= self.queue.len() {
+            return Ok(());
+        }
+        self.index = index;
+        self.failed = false;
+        self.prepared = true;
+        self.play_uri(resolved_url)
+    }
     pub fn pause_local(&mut self) {
         let _ = self.engine.Pause();
         self.playing = false;
