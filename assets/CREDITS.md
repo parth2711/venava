@@ -1,4 +1,4 @@
-# Flay photography
+# Venava photography
 
 The photographs in the table below come from [Unsplash](https://unsplash.com/license). The links point to the original image identifiers with the exact CDN crop and format used here. The dates come from the photo IDs. The photographs illustrate mixes and songs and do not represent official album covers.
 
@@ -25,7 +25,7 @@ The navigation and transport symbols use Microsoft's installed [Segoe Fluent Ico
 
 ## Archive portraits
 
-William P. Gottlieb photographed these artists in the 1940s. His Library of Congress collection entered the public domain on February 16, 2010. Flay uses reduced JPEGs of these Wikimedia Commons files.
+William P. Gottlieb photographed these artists in the 1940s. His Library of Congress collection entered the public domain on February 16, 2010. Venava uses reduced JPEGs of these Wikimedia Commons files.
 
 - [Billie Holiday at the Downbeat](https://commons.wikimedia.org/wiki/File%3ABillie_Holiday%2C_Downbeat%2C_New_York%2C_N.Y.%2C_ca._Feb._1947_%28William_P._Gottlieb_04251%29.jpg)
 - [Louis Armstrong at the Aquarium](https://commons.wikimedia.org/wiki/File%3ADetail%2C_Louis_Armstrong%2C_Aquarium%2C_New_York%2C_N.Y.%2C_ca._July_1946_%28William_P._Gottlieb_00231%29_-_Cropped_%28cropped%29.jpg)
@@ -45,3 +45,7 @@ William P. Gottlieb photographed these artists in the 1940s. His Library of Cong
 - [studio.jpg](https://images.unsplash.com/photo-1518791841217-8f162f1e1131?w=280&h=280&fit=crop&q=85&fm=jpg)
 
 The application and tray icon is [Musical Notes from Microsoft Fluent Emoji](https://github.com/microsoft/fluentui-emoji/tree/main/assets/Musical%20notes), distributed under the [MIT License](Fluent-LICENSE.txt).
+
+## Typography
+
+[Space Grotesk](https://github.com/floriankarsten/space-grotesk) Bold and [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) Regular and Medium are bundled for private, in-process use. Both are distributed under the SIL Open Font License 1.1. See the [Space Grotesk license](fonts/SpaceGrotesk-OFL.txt) and the [Plus Jakarta Sans license](fonts/PlusJakartaSans-OFL.txt).

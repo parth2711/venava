@@ -85,11 +85,25 @@ impl Library {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir)
-            .join("Flay")
+            .join("Venava")
             .join("library.json")
     }
     pub fn load() -> std::io::Result<Self> {
-        match fs::read(Self::path()) {
+        Self::load_from(&Self::path())
+    }
+    fn load_from(path: &Path) -> std::io::Result<Self> {
+        // Import the previous library only when no Venava state exists.
+        let old = path
+            .parent()
+            .unwrap()
+            .with_file_name("Flay")
+            .join("library.json");
+        let file = if !path.try_exists()? && old.try_exists()? {
+            old.as_path()
+        } else {
+            path
+        };
+        match fs::read(file) {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
@@ -171,6 +185,23 @@ mod tests {
         assert_eq!(song.uri(), "file:///C:/Music/K%20-%20a%20%231.mp3");
         assert_eq!(song.artist, "K");
         assert!(song.matches("#1"));
+    }
+    #[test]
+    fn imports_legacy_once() {
+        let dir = std::env::temp_dir().join(format!("venava-test-{}", std::process::id()));
+        let path = dir.join("Venava/library.json");
+        let old = dir.join("Flay/library.json");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, br#"{"volume":0.3}"#).unwrap();
+        assert_eq!(Library::load_from(&path).unwrap().volume, Some(0.3));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, br#"{"volume":0.6}"#).unwrap();
+        assert_eq!(Library::load_from(&path).unwrap().volume, Some(0.6));
+        fs::remove_file(path).unwrap();
+        fs::remove_file(old).unwrap();
+        fs::remove_dir(dir.join("Venava")).unwrap();
+        fs::remove_dir(dir.join("Flay")).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
     #[test]
     fn collections() {

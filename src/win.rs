@@ -65,14 +65,14 @@ unsafe fn tray_icon(hwnd: HWND, add: bool) -> bool {
         hIcon: GetClassLongPtrW(hwnd, GCLP_HICON) as _,
         ..Default::default()
     };
-    let tip = wide("Flay  •  Right-click for playback controls");
+    let tip = wide("Venava  •  Right-click for playback controls");
     data.szTip[..tip.len()].copy_from_slice(&tip);
     Shell_NotifyIconW(if add { NIM_ADD } else { NIM_DELETE }, &data) != 0
 }
 unsafe fn menu(hwnd: HWND) {
     let popup = CreatePopupMenu();
     for (i, text) in [
-        "Show Flay",
+        "Show Venava",
         "Play / Pause",
         "Previous",
         "Next",
@@ -203,11 +203,11 @@ impl App {
         let [x, y, w, _] = search_box(self.w);
         if !self.dock {
             let p = |n| px(n, self.dpi);
-            MoveWindow(self.edit, p(x + 46), p(y + 10), p(w - 87), p(22), 1);
+            MoveWindow(self.edit, p(x + 43), p(y + 9), p(w - 82), p(19), 1);
             SendMessageW(
                 self.edit,
                 WM_SETFONT,
-                self.res.font(p(15), 400, false) as _,
+                self.res.font(p(13), 400, false) as _,
                 1,
             );
         }
@@ -263,6 +263,26 @@ impl App {
         }
         EndPaint(self.hwnd, &ps);
     }
+    // Bound repaints to the affected control. A partial paint still rebuilds
+    // the hit list, but skips all offscreen GDI and image work.
+    unsafe fn redraw_action(&self, action: Action) {
+        if action == Action::None {
+            return;
+        }
+        for (b, a) in &self.hits {
+            if *a == action {
+                let [x, y, w, h] = *b;
+                let p = |v| px(v, self.dpi);
+                let r = RECT {
+                    left: p(x - 4),
+                    top: p(y - 4),
+                    right: p(x + w + 4),
+                    bottom: p(y + h + 4),
+                };
+                InvalidateRect(self.hwnd, &r, 0);
+            }
+        }
+    }
     unsafe fn bar(&self) {
         let mut r = RECT::default();
         GetClientRect(self.hwnd, &mut r);
@@ -280,6 +300,7 @@ impl App {
                 self.rebuild();
                 self.scroll = 0
             }
+            VK_RETURN if ctrl && self.editing => self.act(Spotify),
             VK_RETURN if self.editing => self.search(),
             0x46 if ctrl && !self.dock => self.act(Search),
             0x44 if ctrl => self.switch_dock(),
@@ -362,8 +383,10 @@ impl App {
             }
             WM_MOUSEWHEEL if !self.dock => {
                 self.scroll =
-                    (self.scroll - (wp as i32 >> 16) * 62 / 120).clamp(0, self.max_scroll.get());
+                    (self.scroll - (wp as i32 >> 16) * ROW / 120).clamp(0, self.max_scroll.get());
                 self.hover = A::None;
+                self.mood=[0.;6];
+                KillTimer(hwnd,3);
             }
             WM_MOUSEMOVE => {
                 let hit = self.hit(point);
@@ -375,27 +398,22 @@ impl App {
                 if hit == self.hover {
                     return Some(0);
                 }
-                let old = self.hover;
-                self.hover = hit;
-                if self.dock
-                    || point.1 >= self.h - FOOT
-                        && matches!(
-                            old,
-                            A::None
-                                | A::Volume
-                                | A::Toggle
-                                | A::Seek
-                                | A::Mute
-                                | A::Next
-                                | A::Prev
-                                | A::Heart
-                                | A::Repeat
-                                | A::Shuffle
-                        )
-                {
-                    self.bar();
-                    return Some(0);
+                                if self.dock&&self.hover!=hit{self.bar();}
+                let old=self.hover;
+                self.hover=hit;
+                if matches!(old,A::Mix(_))||matches!(hit,A::Mix(_)){
+                    self.animate_at=std::time::Instant::now();
+                    SetTimer(hwnd,3,10,None);
+                     }
+                if old==A::None||matches!(old,A::Mix(_)){
+                    let mut track=TRACKMOUSEEVENT{cbSize:size_of::<TRACKMOUSEEVENT>() as _,hwndTrack:hwnd,dwFlags:TME_LEAVE,dwHoverTime:0};
+                    TrackMouseEvent(&mut track);
                 }
+                KillTimer(hwnd,4);
+                if matches!(hit,A::Row(_)){SetTimer(hwnd,4,420,None);}
+                self.redraw_action(old);
+                self.redraw_action(hit);
+                return Some(0)
             }
             WM_SETCURSOR if lp as u16 == HTCLIENT as u16 && self.hover != A::None => {
                 SetCursor(LoadCursorW(null_mut(), IDC_HAND));
@@ -425,6 +443,31 @@ impl App {
                 ReleaseCapture();
             }
             WM_RBUTTONUP if self.dock => self.hide(),
+            0x02a3 /* WM_MOUSELEAVE */ =>{
+                self.hover=A::None;
+                if self.mood.iter().any(|&v|v>0.){SetTimer(hwnd,3,10,None);}
+            }
+            WM_TIMER if wp==4=>{
+                KillTimer(hwnd,4);
+                if let A::Row(i)=self.hover && let Some(t)=self.rows.get(i){crate::streams::prepare(t)}
+                return Some(0)
+            }
+            WM_TIMER if wp==3=>{
+                let step=self.animate_at.elapsed().as_secs_f32()/0.14;
+                self.animate_at=std::time::Instant::now();
+                let mut moving=false;
+                for i in 0..self.mood.len(){
+                    let end: f32=if self.page==0&&!self.dock&&!self.tray&&self.hover==A::Mix(i){1.}else{0.};
+                    let diff=end-self.mood[i];
+                    if diff.abs()>0.001{
+                        self.mood[i]+=diff.clamp(-step,step);
+                        self.redraw_action(A::Mix(i));
+                        moving|=(self.mood[i]-end).abs()>0.001;
+                    }
+                }
+                if !moving{KillTimer(hwnd,3);}
+                return Some(0);
+            }
             WM_TIMER if wp == 1 => {
                 self.bar();
                 return Some(0);
@@ -439,7 +482,7 @@ impl App {
                 let _ = self.player.publish();
             }
             FAILED => {
-                self.failure();
+                if !self.player.retry(){self.failure();}
                 let _ = self.player.publish();
             }
             CHANGED => {
@@ -500,7 +543,7 @@ pub unsafe fn run() -> windows::core::Result<()> {
         lpfnWndProc: Some(proc),
         hInstance: instance,
         hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-        lpszClassName: w!("FlayWindow"),
+        lpszClassName: w!("VenavaWindow"),
         hIcon: icon,
         ..Default::default()
     };
@@ -513,7 +556,7 @@ pub unsafe fn run() -> windows::core::Result<()> {
     let hwnd = CreateWindowExW(
         0,
         class.lpszClassName,
-        w!("Flay"),
+        w!("Venava"),
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         (area.left + area.right - width) / 2,
         (area.top + area.bottom - height) / 2,
@@ -551,12 +594,13 @@ pub unsafe fn run() -> windows::core::Result<()> {
     let lib = Library::load().map_err(|_| {
         windows::core::Error::new(
             windows::core::HRESULT(-1),
-            "Could not open %LOCALAPPDATA%\\Flay\\library.json. The file was left intact.",
+            "Could not open %LOCALAPPDATA%\\Venava\\library.json. The file was left intact.",
         )
     })?;
     let mut app = App::new(hwnd, edit, lib)?;
     app.layout();
     app.fetch("", "", false);
+    app.warm_mix();
     APP.with_borrow_mut(|s| *s = Some(app));
     ShowWindow(hwnd, SW_SHOW);
     let mut msg = MSG::default();

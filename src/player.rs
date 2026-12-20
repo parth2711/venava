@@ -19,6 +19,7 @@ pub struct Player {
     pub index: usize,
     pub playing: bool,
     pub buffering: bool,
+    prepared: bool,
     pub repeat: bool,
     pub shuffle: bool,
     pub failed: bool,
@@ -83,6 +84,7 @@ impl Player {
             index: 0,
             playing: false,
             buffering: false,
+            prepared: false,
             repeat: false,
             shuffle: false,
             volume,
@@ -142,7 +144,24 @@ impl Player {
         };
         self.index = index;
         self.failed = false;
-        let uri = Uri::CreateUri(&HSTRING::from(t.uri()))?;
+        self.prepared = false;
+        if let Some(uri) = crate::streams::prepared(t)
+            && self.play_uri(uri).is_ok()
+        {
+            self.prepared = true;
+            return Ok(());
+        }
+        self.play_uri(self.queue[index].uri())
+    }
+    pub fn retry(&mut self) -> bool {
+        if !self.prepared || !self.buffering || !self.playing {
+            return false;
+        }
+        self.prepared = false;
+        self.play_uri(self.queue[self.index].uri()).is_ok()
+    }
+    fn play_uri(&mut self, url: String) -> Result<()> {
+        let uri = Uri::CreateUri(&HSTRING::from(url))?;
         let media = MediaSource::CreateFromUri(&uri)?;
         self.engine.SetSource(&media)?;
         self.engine.Play()?;

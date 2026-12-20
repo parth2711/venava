@@ -68,7 +68,7 @@ fn run(songs: Vec<library::Song>) {
 #[test]
 #[ignore = "Requires Windows Media Foundation and an audio device"]
 fn local_playback() {
-    let path = std::env::temp_dir().join(format!("flay-silent-test-{}.wav", std::process::id()));
+    let path = std::env::temp_dir().join(format!("venava-silent-test-{}.wav", std::process::id()));
     let mut wav = Vec::from(b"RIFF".as_slice());
     wav.extend_from_slice(&160036u32.to_le_bytes());
     wav.extend_from_slice(
@@ -87,6 +87,17 @@ fn local_playback() {
 #[ignore = "Streams a public Audius track at zero volume"]
 fn online_playback() {
     let songs = catalog::search("synthwave").unwrap();
-    println!("{}", songs[0].uri());
+    println!("Direct Audius endpoint");
+    run(songs.clone());
+    let start = Instant::now();
+    crate::streams::resolve(&songs[0]);
+    if crate::streams::prepared(&songs[0]).is_none() {
+        println!("This node requires the normal Audius redirect.");
+        return;
+    }
+    println!(
+        "Prepared stream (lookup took {:?} in advance)",
+        start.elapsed()
+    );
     run(songs);
 }
